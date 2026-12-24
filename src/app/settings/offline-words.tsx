@@ -1,4 +1,4 @@
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import {
   Alert,
@@ -19,6 +19,7 @@ import { BottomTabInset, Colors, MaxContentWidth, Spacing } from '@/constants/th
 import { addOfflineWord, getOfflineWords, removeOfflineWord, resetOfflineWords } from '@/lib/wordlist';
 
 export default function OfflineWordsScreen() {
+  const router = useRouter();
   const scheme = useColorScheme();
   const colors = Colors[scheme === 'dark' ? 'dark' : 'light'];
   const [words, setWords] = useState<string[]>([]);
@@ -71,8 +72,12 @@ export default function OfflineWordsScreen() {
 
   return (
     <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safe} edges={['left', 'right']}>
+      <SafeAreaView style={styles.safe}>
         <KeyboardAvoidingView style={{ flex: 1, gap: Spacing.three }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <Pressable onPress={() => router.back()} hitSlop={8} accessibilityRole="button">
+            <ThemedText type="link" style={{ color: '#3c87f7' }}>‹ Settings</ThemedText>
+          </Pressable>
+          <ThemedText type="subtitle">Offline words</ThemedText>
           <ThemedText themeColor="textSecondary">Words used when offline or when Offline mode is on.</ThemedText>
 
           <View style={styles.addRow}>
@@ -91,7 +96,7 @@ export default function OfflineWordsScreen() {
               onSubmitEditing={add}
             />
             <Pressable onPress={add} style={styles.addBtn} hitSlop={6}>
-              <ThemedText style={{ color: '#fff' }}>Add</ThemedText>
+              <ThemedText type="smallBold" style={{ color: '#fff' }}>Add</ThemedText>
             </Pressable>
           </View>
           {error && <ThemedText type="small" style={{ color: '#e5484d' }}>{error}</ThemedText>}
@@ -142,11 +147,11 @@ const styles = StyleSheet.create({
   container: { flex: 1, alignItems: 'center' },
   safe: { flex: 1, width: '100%', maxWidth: MaxContentWidth, paddingHorizontal: Spacing.three, gap: Spacing.three },
   addRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
-  input: { height: 44, borderRadius: 12, paddingHorizontal: Spacing.three, fontSize: 16 },
+  input: { height: 44, borderRadius: 14, paddingHorizontal: Spacing.three, fontSize: 16 },
   addBtn: {
     height: 44,
     paddingHorizontal: Spacing.four,
-    borderRadius: 12,
+    borderRadius: 14,
     backgroundColor: '#3c87f7',
     alignItems: 'center',
     justifyContent: 'center',
