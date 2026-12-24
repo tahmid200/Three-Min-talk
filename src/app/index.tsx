@@ -3,26 +3,28 @@ import {
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
   useAudioRecorder,
-} from 'expo-audio';
-import * as Haptics from 'expo-haptics';
-import { useKeepAwake } from 'expo-keep-awake';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Pressable, StyleSheet, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+} from "expo-audio";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as Haptics from "expo-haptics";
+import { useKeepAwake } from "expo-keep-awake";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Alert, Pressable, StyleSheet, Switch, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
-import { saveRecording } from '@/lib/recordings';
-import { fetchRandomWord, randomLocalWord } from '@/lib/words';
+import { ThemedText } from "@/components/themed-text";
+import { ThemedView } from "@/components/themed-view";
+import { BottomTabInset, MaxContentWidth, Spacing } from "@/constants/theme";
+import { saveRecording } from "@/lib/recordings";
+import { fetchRandomWord, pickOfflineWord, randomLocalWord } from "@/lib/words";
 
 const TOTAL_SEC = 180;
-type Phase = 'idle' | 'recording' | 'saving' | 'done';
+const MODE_KEY = "wordMode:v1";
+type Phase = "idle" | "recording" | "saving" | "done";
 
 function fmt(sec: number) {
   const m = Math.floor(sec / 60);
   const s = sec % 60;
-  return `${m}:${String(s).padStart(2, '0')}`;
+  return `${m}:${String(s).padStart(2, "0")}`;
 }
 
 function Keep() {
@@ -32,9 +34,10 @@ function Keep() {
 
 export default function PracticeScreen() {
   const [word, setWord] = useState(() => randomLocalWord());
-  const [source, setSource] = useState<'online' | 'offline'>('offline');
+  const [source, setSource] = useState<"online" | "offline">("offline");
   const [loadingWord, setLoadingWord] = useState(false);
-  const [phase, setPhase] = useState<Phase>('idle');
+  const [useOnline, setUseOnline] = useState(true);
+  const [phase, setPhase] = useState<Phase>("idle");
   const [remaining, setRemaining] = useState(TOTAL_SEC);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const startedAt = useRef(0);
@@ -43,19 +46,30 @@ export default function PracticeScreen() {
   const finish = useCallback(async () => {
     if (finishing.current) return;
     finishing.current = true;
-    setPhase('saving');
+    setPhase("saving");
     try {
-      const elapsed = Math.min(TOTAL_SEC, Math.round((Date.now() - startedAt.current) / 1000));
+      const elapsed = Math.min(
+        TOTAL_SEC,
+        Math.round((Date.now() - startedAt.current) / 1000),
+      );
       await recorder.stop();
-      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+      });
       const uri = recorder.uri;
-      if (!uri) throw new Error('No recording file was produced.');
+      if (!uri) throw new Error("No recording file was produced.");
       await saveRecording(uri, word, elapsed);
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      setPhase('done');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
+        () => {},
+      );
+      setPhase("done");
     } catch (e) {
-      Alert.alert('Could not save recording', String(e instanceof Error ? e.message : e));
-      setPhase('idle');
+      Alert.alert(
+        "Could not save recording",
+        String(e instanceof Error ? e.message : e),
+      );
+      setPhase("idle");
     } finally {
       finishing.current = false;
     }
@@ -63,9 +77,12 @@ export default function PracticeScreen() {
 
   // Timestamp-based countdown so it doesn't drift.
   useEffect(() => {
-    if (phase !== 'recording') return;
+    if (phase !== "recording") return;
     const id = setInterval(() => {
-      const left = Math.max(0, TOTAL_SEC - Math.floor((Date.now() - startedAt.current) / 1000));
+      const left = Math.max(
+        0,
+        TOTAL_SEC - Math.floor((Date.now() - startedAt.current) / 1000),
+      );
       setRemaining(left);
       if (left === 0) finish();
     }, 250);
@@ -75,37 +92,71 @@ export default function PracticeScreen() {
   const start = async () => {
     const perm = await requestRecordingPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert('Microphone needed', 'Allow microphone access to record your conversation.');
+      Alert.alert(
+        "Microphone needed",
+        "Allow microphone access to record your conversation.",
+      );
       return;
     }
     try {
-      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+      });
       await recorder.prepareToRecordAsync();
       recorder.record();
       startedAt.current = Date.now();
       setRemaining(TOTAL_SEC);
-      setPhase('recording');
+      setPhase("recording");
     } catch (e) {
-      Alert.alert('Could not start recording', String(e instanceof Error ? e.message : e));
+      Alert.alert(
+        "Could not start recording",
+        String(e instanceof Error ? e.message : e),
+      );
     }
   };
 
-  const newWord = async () => {
+  // Restore the saved online/offline preference once on startup.
+  useEffect(() => {
+    AsyncStorage.getItem(MODE_KEY)
+      .then((v) => {
+        if (v === "offline") setUseOnline(false);
+      })
+      .catch(() => {});
+  }, []);
+
+  const newWord = async (online: boolean = useOnline) => {
     if (loadingWord) return;
     setLoadingWord(true);
-    const result = await fetchRandomWord(word);
-    setWord(result.word);
-    setSource(result.source);
-    setLoadingWord(false);
+    try {
+      if (online) {
+        const result = await fetchRandomWord(word);
+        setWord(result.word);
+        setSource(result.source);
+      } else {
+        setWord(await pickOfflineWord(word));
+        setSource("offline");
+      }
+    } finally {
+      setLoadingWord(false);
+    }
+  };
+
+  const toggleOnline = (value: boolean) => {
+    setUseOnline(value);
+    AsyncStorage.setItem(MODE_KEY, value ? "online" : "offline").catch(
+      () => {},
+    );
+    newWord(value);
   };
 
   const reset = () => {
     setRemaining(TOTAL_SEC);
-    setPhase('idle');
+    setPhase("idle");
     newWord();
   };
 
-  const recording = phase === 'recording';
+  const recording = phase === "recording";
 
   return (
     <ThemedView style={styles.container}>
@@ -114,12 +165,58 @@ export default function PracticeScreen() {
         <ThemedText type="small" themeColor="textSecondary">
           Talk aboutâ€¦
         </ThemedText>
-        <ThemedText type="title" style={styles.word} adjustsFontSizeToFit numberOfLines={1}>
+        <ThemedText
+          type="title"
+          style={styles.word}
+          adjustsFontSizeToFit
+          numberOfLines={1}
+        >
           {word}
         </ThemedText>
-        <ThemedText type="small" themeColor="textSecondary">
-          {loadingWord ? 'Fetching a new word…' : source === 'online' ? 'Random word (online)' : 'From offline list'}
-        </ThemedText>
+        <View
+          style={styles.sourceRow}
+          accessible
+          accessibilityLabel={
+            loadingWord
+              ? "Fetching a new word"
+              : source === "online"
+                ? "Word from online source"
+                : "Word from offline list"
+          }
+        >
+          <ThemedText type="small" themeColor="textSecondary">
+            {loadingWord
+              ? "Fetching a new word..."
+              : source === "online"
+                ? "Random word (online)"
+                : "From offline list"}
+          </ThemedText>
+          <View
+            style={[
+              styles.sourceDot,
+              {
+                backgroundColor:
+                  !loadingWord && source === "online" ? "#30a46c" : "#8b8d98",
+              },
+            ]}
+          />
+        </View>
+
+        <View style={styles.modeRow}>
+          <ThemedText type="small" themeColor="textSecondary">
+            Offline
+          </ThemedText>
+          <Switch
+            value={useOnline}
+            onValueChange={toggleOnline}
+            disabled={phase !== "idle" || loadingWord}
+            trackColor={{ false: "#8b8d98", true: "#30a46c" }}
+            accessibilityLabel="Get words from online source"
+          />
+          <ThemedText type="small" themeColor="textSecondary">
+            Online
+          </ThemedText>
+        </View>
 
         <ThemedText style={styles.timer}>{fmt(remaining)}</ThemedText>
         {recording && (
@@ -128,30 +225,53 @@ export default function PracticeScreen() {
             <ThemedText type="small">Recording</ThemedText>
           </View>
         )}
-        {phase === 'done' && <ThemedText type="small">Saved! Find it in Recordings.</ThemedText>}
-        {phase === 'saving' && <ThemedText type="small">Savingâ€¦</ThemedText>}
+        {phase === "done" && (
+          <ThemedText type="small">Saved! Find it in Recordings.</ThemedText>
+        )}
+        {phase === "saving" && <ThemedText type="small">Savingâ€¦</ThemedText>}
 
         <View style={styles.actions}>
-          {phase === 'idle' && (
+          {phase === "idle" && (
             <>
               <Btn label="Start 3:00 conversation" onPress={start} primary />
-              <Btn label={loadingWord ? 'Loading…' : 'New word'} onPress={newWord} />
+              <Btn
+                label={loadingWord ? "Loading..." : "New word"}
+                onPress={() => newWord()}
+              />
             </>
           )}
           {recording && <Btn label="Finish early" onPress={finish} />}
-          {phase === 'done' && <Btn label="Practice again" onPress={reset} primary />}
+          {phase === "done" && (
+            <Btn label="Practice again" onPress={reset} primary />
+          )}
         </View>
       </SafeAreaView>
     </ThemedView>
   );
 }
 
-function Btn({ label, onPress, primary }: { label: string; onPress: () => void; primary?: boolean }) {
+function Btn({
+  label,
+  onPress,
+  primary,
+}: {
+  label: string;
+  onPress: () => void;
+  primary?: boolean;
+}) {
   return (
     <Pressable
       onPress={onPress}
-      style={({ pressed }) => [styles.btn, primary ? styles.btnPrimary : styles.btnSecondary, pressed && { opacity: 0.7 }]}>
-      <ThemedText type="smallBold" style={primary ? { color: '#fff' } : undefined}>
+      style={({ pressed }) => [
+        styles.btn,
+        primary ? styles.btnPrimary : styles.btnSecondary,
+        pressed && { opacity: 0.7 },
+      ]}
+    >
+      <ThemedText
+        type="smallBold"
+        style={primary ? { color: "#fff" } : undefined}
+      >
         {label}
       </ThemedText>
     </Pressable>
@@ -159,23 +279,32 @@ function Btn({ label, onPress, primary }: { label: string; onPress: () => void; 
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, alignItems: 'center' },
+  container: { flex: 1, alignItems: "center" },
   safe: {
     flex: 1,
-    width: '100%',
+    width: "100%",
     maxWidth: MaxContentWidth,
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     paddingHorizontal: Spacing.four,
     paddingBottom: BottomTabInset + Spacing.three,
     gap: Spacing.three,
   },
-  word: { textAlign: 'center', textTransform: 'capitalize' },
-  timer: { fontSize: 72, fontWeight: '300', fontVariant: ['tabular-nums'], lineHeight: 84, marginTop: Spacing.four },
-  liveRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
-  dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: '#e5484d' },
-  actions: { width: '100%', gap: Spacing.three, marginTop: Spacing.four },
-  btn: { paddingVertical: 16, borderRadius: 14, alignItems: 'center' },
-  btnPrimary: { backgroundColor: '#3c87f7' },
-  btnSecondary: { backgroundColor: 'rgba(128,128,128,0.18)' },
+  word: { textAlign: "center", textTransform: "capitalize" },
+  timer: {
+    fontSize: 72,
+    fontWeight: "300",
+    fontVariant: ["tabular-nums"],
+    lineHeight: 84,
+    marginTop: Spacing.four,
+  },
+  modeRow: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
+  sourceRow: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
+  sourceDot: { width: 8, height: 8, borderRadius: 4 },
+  liveRow: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
+  dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: "#e5484d" },
+  actions: { width: "100%", gap: Spacing.three, marginTop: Spacing.four },
+  btn: { paddingVertical: 16, borderRadius: 14, alignItems: "center" },
+  btnPrimary: { backgroundColor: "#3c87f7" },
+  btnSecondary: { backgroundColor: "rgba(128,128,128,0.18)" },
 });

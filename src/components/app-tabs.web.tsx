@@ -28,6 +28,9 @@ export default function AppTabs() {
           <TabTrigger name="recordings" href="/recordings" asChild>
             <TabButton>Recordings</TabButton>
           </TabTrigger>
+          <TabTrigger name="settings" href={"/settings" as never} asChild>
+            <TabButton>Settings</TabButton>
+          </TabTrigger>
         </CustomTabList>
       </TabList>
     </Tabs>

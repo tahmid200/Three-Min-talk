@@ -22,6 +22,23 @@ export function randomLocalWord(exclude?: string): string {
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
+/**
+ * Picks a word from the offline list. Async so the list can later be user-editable
+ * (stored on device). Currently uses the built-in list.
+ */
+export async function pickOfflineWord(exclude?: string): Promise<string> {
+  try {
+    const { getOfflineWords } = await import('./wordlist');
+    const list = await getOfflineWords();
+    const pool = list.filter((w) => w !== exclude);
+    const src = pool.length ? pool : list;
+    if (src.length) return src[Math.floor(Math.random() * src.length)];
+  } catch {
+    // fall back to built-in list
+  }
+  return randomLocalWord(exclude);
+}
+
 const WORD_API = 'https://random-word-api.herokuapp.com/word';
 const FREQ_API = 'https://api.datamuse.com/words';
 const TIMEOUT_MS = 4000;
@@ -69,5 +86,5 @@ export async function fetchRandomWord(exclude?: string): Promise<WordResult> {
   } catch {
     // network error or timeout: fall through to local list
   }
-  return { word: randomLocalWord(exclude), source: 'offline' };
+  return { word: await pickOfflineWord(exclude), source: 'offline' };
 }
