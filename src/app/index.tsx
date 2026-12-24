@@ -1,0 +1,181 @@
+import {
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  useAudioRecorder,
+} from 'expo-audio';
+import * as Haptics from 'expo-haptics';
+import { useKeepAwake } from 'expo-keep-awake';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, Pressable, StyleSheet, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { ThemedText } from '@/components/themed-text';
+import { ThemedView } from '@/components/themed-view';
+import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import { saveRecording } from '@/lib/recordings';
+import { fetchRandomWord, randomLocalWord } from '@/lib/words';
+
+const TOTAL_SEC = 180;
+type Phase = 'idle' | 'recording' | 'saving' | 'done';
+
+function fmt(sec: number) {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function Keep() {
+  useKeepAwake();
+  return null;
+}
+
+export default function PracticeScreen() {
+  const [word, setWord] = useState(() => randomLocalWord());
+  const [source, setSource] = useState<'online' | 'offline'>('offline');
+  const [loadingWord, setLoadingWord] = useState(false);
+  const [phase, setPhase] = useState<Phase>('idle');
+  const [remaining, setRemaining] = useState(TOTAL_SEC);
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const startedAt = useRef(0);
+  const finishing = useRef(false);
+
+  const finish = useCallback(async () => {
+    if (finishing.current) return;
+    finishing.current = true;
+    setPhase('saving');
+    try {
+      const elapsed = Math.min(TOTAL_SEC, Math.round((Date.now() - startedAt.current) / 1000));
+      await recorder.stop();
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+      const uri = recorder.uri;
+      if (!uri) throw new Error('No recording file was produced.');
+      await saveRecording(uri, word, elapsed);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      setPhase('done');
+    } catch (e) {
+      Alert.alert('Could not save recording', String(e instanceof Error ? e.message : e));
+      setPhase('idle');
+    } finally {
+      finishing.current = false;
+    }
+  }, [recorder, word]);
+
+  // Timestamp-based countdown so it doesn't drift.
+  useEffect(() => {
+    if (phase !== 'recording') return;
+    const id = setInterval(() => {
+      const left = Math.max(0, TOTAL_SEC - Math.floor((Date.now() - startedAt.current) / 1000));
+      setRemaining(left);
+      if (left === 0) finish();
+    }, 250);
+    return () => clearInterval(id);
+  }, [phase, finish]);
+
+  const start = async () => {
+    const perm = await requestRecordingPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert('Microphone needed', 'Allow microphone access to record your conversation.');
+      return;
+    }
+    try {
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await recorder.prepareToRecordAsync();
+      recorder.record();
+      startedAt.current = Date.now();
+      setRemaining(TOTAL_SEC);
+      setPhase('recording');
+    } catch (e) {
+      Alert.alert('Could not start recording', String(e instanceof Error ? e.message : e));
+    }
+  };
+
+  const newWord = async () => {
+    if (loadingWord) return;
+    setLoadingWord(true);
+    const result = await fetchRandomWord(word);
+    setWord(result.word);
+    setSource(result.source);
+    setLoadingWord(false);
+  };
+
+  const reset = () => {
+    setRemaining(TOTAL_SEC);
+    setPhase('idle');
+    newWord();
+  };
+
+  const recording = phase === 'recording';
+
+  return (
+    <ThemedView style={styles.container}>
+      {recording && <Keep />}
+      <SafeAreaView style={styles.safe}>
+        <ThemedText type="small" themeColor="textSecondary">
+          Talk aboutâ€¦
+        </ThemedText>
+        <ThemedText type="title" style={styles.word} adjustsFontSizeToFit numberOfLines={1}>
+          {word}
+        </ThemedText>
+        <ThemedText type="small" themeColor="textSecondary">
+          {loadingWord ? 'Fetching a new word…' : source === 'online' ? 'Random word (online)' : 'From offline list'}
+        </ThemedText>
+
+        <ThemedText style={styles.timer}>{fmt(remaining)}</ThemedText>
+        {recording && (
+          <View style={styles.liveRow}>
+            <View style={styles.dot} />
+            <ThemedText type="small">Recording</ThemedText>
+          </View>
+        )}
+        {phase === 'done' && <ThemedText type="small">Saved! Find it in Recordings.</ThemedText>}
+        {phase === 'saving' && <ThemedText type="small">Savingâ€¦</ThemedText>}
+
+        <View style={styles.actions}>
+          {phase === 'idle' && (
+            <>
+              <Btn label="Start 3:00 conversation" onPress={start} primary />
+              <Btn label={loadingWord ? 'Loading…' : 'New word'} onPress={newWord} />
+            </>
+          )}
+          {recording && <Btn label="Finish early" onPress={finish} />}
+          {phase === 'done' && <Btn label="Practice again" onPress={reset} primary />}
+        </View>
+      </SafeAreaView>
+    </ThemedView>
+  );
+}
+
+function Btn({ label, onPress, primary }: { label: string; onPress: () => void; primary?: boolean }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [styles.btn, primary ? styles.btnPrimary : styles.btnSecondary, pressed && { opacity: 0.7 }]}>
+      <ThemedText type="smallBold" style={primary ? { color: '#fff' } : undefined}>
+        {label}
+      </ThemedText>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, alignItems: 'center' },
+  safe: {
+    flex: 1,
+    width: '100%',
+    maxWidth: MaxContentWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.four,
+    paddingBottom: BottomTabInset + Spacing.three,
+    gap: Spacing.three,
+  },
+  word: { textAlign: 'center', textTransform: 'capitalize' },
+  timer: { fontSize: 72, fontWeight: '300', fontVariant: ['tabular-nums'], lineHeight: 84, marginTop: Spacing.four },
+  liveRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
+  dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: '#e5484d' },
+  actions: { width: '100%', gap: Spacing.three, marginTop: Spacing.four },
+  btn: { paddingVertical: 16, borderRadius: 14, alignItems: 'center' },
+  btnPrimary: { backgroundColor: '#3c87f7' },
+  btnSecondary: { backgroundColor: 'rgba(128,128,128,0.18)' },
+});
