@@ -1,10 +1,10 @@
 import { Link } from 'expo-router';
-import { Pressable, StyleSheet } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 
 export default function SettingsScreen() {
   return (
@@ -13,12 +13,16 @@ export default function SettingsScreen() {
         <ThemedText type="subtitle">Settings</ThemedText>
 
         <Link href="/settings/offline-words" asChild>
-          <Pressable
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.btn, pressed && { opacity: 0.7 }]}>
-            <ThemedText type="smallBold" style={{ color: '#fff' }}>
-              Offline words
-            </ThemedText>
+          <Pressable accessibilityRole="button" style={({ pressed }) => pressed && { opacity: 0.7 }}>
+            <ThemedView type="backgroundElement" style={styles.row}>
+              <View style={{ flex: 1 }}>
+                <ThemedText type="smallBold">Offline words</ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">
+                  View, add or remove the words used offline
+                </ThemedText>
+              </View>
+              <ThemedText themeColor="textSecondary">›</ThemedText>
+            </ThemedView>
           </Pressable>
         </Link>
       </SafeAreaView>
@@ -28,6 +32,6 @@ export default function SettingsScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, alignItems: 'center' },
-  safe: { flex: 1, width: '100%', maxWidth: MaxContentWidth, paddingHorizontal: Spacing.three, gap: Spacing.three },
-  btn: { paddingVertical: 16, borderRadius: 14, alignItems: 'center', backgroundColor: '#3c87f7' },
+  safe: { flex: 1, width: '100%', maxWidth: MaxContentWidth, paddingHorizontal: Spacing.three, paddingBottom: BottomTabInset, gap: Spacing.three },
+  row: { flexDirection: 'row', alignItems: 'center', gap: Spacing.three, padding: Spacing.three, borderRadius: 14 },
 });

@@ -1,10 +1,10 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   RecordingPresets,
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
   useAudioRecorder,
 } from "expo-audio";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Haptics from "expo-haptics";
 import { useKeepAwake } from "expo-keep-awake";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -233,16 +233,16 @@ export default function PracticeScreen() {
         <View style={styles.actions}>
           {phase === "idle" && (
             <>
-              <Btn label="Start 3:00 conversation" onPress={start} primary />
+              <Btn label="Start Conversation" onPress={start} primary />
               <Btn
-                label={loadingWord ? "Loading..." : "New word"}
+                label={loadingWord ? "Loading..." : "New Word"}
                 onPress={() => newWord()}
               />
             </>
           )}
-          {recording && <Btn label="Finish early" onPress={finish} />}
+          {recording && <Btn label="Finish Early" onPress={finish} />}
           {phase === "done" && (
-            <Btn label="Practice again" onPress={reset} primary />
+            <Btn label="Practice Again" onPress={reset} primary />
           )}
         </View>
       </SafeAreaView>
