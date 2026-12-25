@@ -21,6 +21,7 @@ import { fetchRandomWord, pickOfflineWord, randomLocalWord } from "@/lib/words";
 const TOTAL_SEC = 180;
 const MODE_KEY = "wordMode:v1";
 const PRACTICE_MODE_KEY = "practiceMode:v1";
+const PROMPT_ZONE_HEIGHT = 190;
 type Phase = "idle" | "recording" | "saving" | "done";
 type PracticeMode = "word" | "question";
 
@@ -213,13 +214,24 @@ export default function PracticeScreen() {
           />
         </View>
         <View style={styles.center}>
+        {/* Fixed-height prompt area: keeps the timer and buttons at the same
+            vertical position in both modes, whatever the question length. */}
+        <View style={styles.promptZone}>
         <ThemedText type="small" themeColor="textSecondary">
           {mode === "word" ? "Talk about…" : "Answer this question…"}
         </ThemedText>
         {mode === "question" && (
-          <ThemedText type="subtitle" style={styles.question}>
-            {question?.text ?? "Loading…"}
-          </ThemedText>
+          <View style={styles.questionBox}>
+            <ThemedText
+              type="subtitle"
+              style={styles.question}
+              numberOfLines={4}
+              adjustsFontSizeToFit
+              minimumFontScale={0.6}
+            >
+              {question?.text ?? "Loading…"}
+            </ThemedText>
+          </View>
         )}
         {mode === "word" && (
         <>
@@ -277,6 +289,7 @@ export default function PracticeScreen() {
         </View>
         </>
         )}
+        </View>
 
         <ThemedText style={styles.timer}>{fmt(remaining)}</ThemedText>
         {recording && (
@@ -407,7 +420,23 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: Spacing.three,
   },
-  question: { textAlign: "center" },
+  // Tall enough for the Random Word block (caption, word, source row, switch),
+  // including Android's larger Switch.
+  promptZone: {
+    height: PROMPT_ZONE_HEIGHT,
+    width: "100%",
+    alignItems: "center",
+    // Top-aligned so the word and the question both start right under the caption.
+    justifyContent: "flex-start",
+    gap: Spacing.three,
+  },
+  // Zone height minus the caption line (20) and the gap (16).
+  questionBox: {
+    height: PROMPT_ZONE_HEIGHT - 20 - Spacing.three,
+    width: "100%",
+    justifyContent: "flex-start",
+  },
+  question: { textAlign: "center", fontSize: 28, lineHeight: 36 },
   word: { textAlign: "center", textTransform: "capitalize" },
   timer: {
     fontSize: 72,
