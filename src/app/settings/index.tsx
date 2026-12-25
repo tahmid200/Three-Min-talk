@@ -25,6 +25,20 @@ export default function SettingsScreen() {
             </ThemedView>
           </Pressable>
         </Link>
+
+        <Link href="/settings/interview-questions" asChild>
+          <Pressable accessibilityRole="button" style={({ pressed }) => pressed && { opacity: 0.7 }}>
+            <ThemedView type="backgroundElement" style={styles.row}>
+              <View style={{ flex: 1 }}>
+                <ThemedText type="smallBold">Interview questions</ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">
+                  View, add, edit or remove practice questions
+                </ThemedText>
+              </View>
+              <ThemedText themeColor="textSecondary">›</ThemedText>
+            </ThemedView>
+          </Pressable>
+        </Link>
       </SafeAreaView>
     </ThemedView>
   );

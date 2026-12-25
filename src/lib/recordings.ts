@@ -3,7 +3,10 @@ import { Directory, File, Paths } from 'expo-file-system';
 
 export type Recording = {
   id: string;
+  /** The prompt that was practiced: a random word or an interview question. */
   word: string;
+  /** Older recordings have no kind and are treated as words. */
+  kind?: 'word' | 'question';
   createdAt: number;
   durationSec: number;
   uri: string;
@@ -32,12 +35,13 @@ export async function saveRecording(
   tempUri: string,
   word: string,
   durationSec: number,
+  kind: 'word' | 'question' = 'word',
 ): Promise<Recording> {
   const id = String(Date.now());
   const ext = tempUri.split('.').pop()?.split('?')[0] || 'm4a';
   const dest = new File(recordingsDir(), `${id}.${ext}`);
   new File(tempUri).move(dest);
-  const rec: Recording = { id, word, createdAt: Date.now(), durationSec, uri: dest.uri };
+  const rec: Recording = { id, word, kind, createdAt: Date.now(), durationSec, uri: dest.uri };
   await writeAll([rec, ...(await listRecordings())]);
   return rec;
 }
