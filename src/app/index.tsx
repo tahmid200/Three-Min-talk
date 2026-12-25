@@ -14,12 +14,15 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { BottomTabInset, MaxContentWidth, Spacing } from "@/constants/theme";
+import { pickQuestion, type Question } from "@/lib/questions";
 import { saveRecording } from "@/lib/recordings";
 import { fetchRandomWord, pickOfflineWord, randomLocalWord } from "@/lib/words";
 
 const TOTAL_SEC = 180;
 const MODE_KEY = "wordMode:v1";
+const PRACTICE_MODE_KEY = "practiceMode:v1";
 type Phase = "idle" | "recording" | "saving" | "done";
+type PracticeMode = "word" | "question";
 
 function fmt(sec: number) {
   const m = Math.floor(sec / 60);
@@ -37,11 +40,15 @@ export default function PracticeScreen() {
   const [source, setSource] = useState<"online" | "offline">("offline");
   const [loadingWord, setLoadingWord] = useState(false);
   const [useOnline, setUseOnline] = useState(true);
+  const [mode, setMode] = useState<PracticeMode>("word");
+  const [question, setQuestion] = useState<Question | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [remaining, setRemaining] = useState(TOTAL_SEC);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const startedAt = useRef(0);
   const finishing = useRef(false);
+  // What the user is practicing right now: a random word or an interview question.
+  const prompt = mode === "word" ? word : (question?.text ?? "");
 
   const finish = useCallback(async () => {
     if (finishing.current) return;
@@ -59,7 +66,7 @@ export default function PracticeScreen() {
       });
       const uri = recorder.uri;
       if (!uri) throw new Error("No recording file was produced.");
-      await saveRecording(uri, word, elapsed);
+      await saveRecording(uri, prompt, elapsed, mode);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
         () => {},
       );
@@ -73,7 +80,7 @@ export default function PracticeScreen() {
     } finally {
       finishing.current = false;
     }
-  }, [recorder, word]);
+  }, [recorder, prompt, mode]);
 
   // Timestamp-based countdown so it doesn't drift.
   useEffect(() => {
@@ -90,6 +97,7 @@ export default function PracticeScreen() {
   }, [phase, finish]);
 
   const start = async () => {
+    if (!prompt) return; // question still loading
     const perm = await requestRecordingPermissionsAsync();
     if (!perm.granted) {
       Alert.alert(
@@ -125,6 +133,34 @@ export default function PracticeScreen() {
       .catch(() => {});
   }, []);
 
+  // Restore the saved Random Word / Interview Questions choice once on startup.
+  useEffect(() => {
+    AsyncStorage.getItem(PRACTICE_MODE_KEY)
+      .then((v) => {
+        if (v === "question") setMode("question");
+      })
+      .catch(() => {});
+  }, []);
+
+  const loadQuestion = async () => {
+    setQuestion(await pickQuestion(question?.id));
+  };
+
+  // Load the first question whenever question mode is active and none is showing yet.
+  useEffect(() => {
+    if (mode === "question" && !question) {
+      pickQuestion().then(setQuestion).catch(() => {});
+    }
+  }, [mode, question]);
+
+  const selectMode = (next: PracticeMode) => {
+    if (next === mode || phase !== "idle") return;
+    setMode(next);
+    AsyncStorage.setItem(PRACTICE_MODE_KEY, next).catch(() => {});
+  };
+
+  const newPrompt = () => (mode === "question" ? loadQuestion() : newWord());
+
   const newWord = async (online: boolean = useOnline) => {
     if (loadingWord) return;
     setLoadingWord(true);
@@ -153,7 +189,7 @@ export default function PracticeScreen() {
   const reset = () => {
     setRemaining(TOTAL_SEC);
     setPhase("idle");
-    newWord();
+    newPrompt();
   };
 
   const recording = phase === "recording";
@@ -162,9 +198,31 @@ export default function PracticeScreen() {
     <ThemedView style={styles.container}>
       {recording && <Keep />}
       <SafeAreaView style={styles.safe}>
+        <View style={styles.modeButtons}>
+          <ModeButton
+            label="Random Word"
+            selected={mode === "word"}
+            disabled={phase !== "idle"}
+            onPress={() => selectMode("word")}
+          />
+          <ModeButton
+            label="Interview Questions"
+            selected={mode === "question"}
+            disabled={phase !== "idle"}
+            onPress={() => selectMode("question")}
+          />
+        </View>
+        <View style={styles.center}>
         <ThemedText type="small" themeColor="textSecondary">
-          Talk about…
+          {mode === "word" ? "Talk about…" : "Answer this question…"}
         </ThemedText>
+        {mode === "question" && (
+          <ThemedText type="subtitle" style={styles.question}>
+            {question?.text ?? "Loading…"}
+          </ThemedText>
+        )}
+        {mode === "word" && (
+        <>
         <ThemedText
           type="title"
           style={styles.word}
@@ -217,6 +275,8 @@ export default function PracticeScreen() {
             Online
           </ThemedText>
         </View>
+        </>
+        )}
 
         <ThemedText style={styles.timer}>{fmt(remaining)}</ThemedText>
         {recording && (
@@ -235,8 +295,14 @@ export default function PracticeScreen() {
             <>
               <Btn label="Start Conversation" onPress={start} primary />
               <Btn
-                label={loadingWord ? "Loading..." : "New Word"}
-                onPress={() => newWord()}
+                label={
+                  mode === "question"
+                    ? "New Question"
+                    : loadingWord
+                      ? "Loading..."
+                      : "New Word"
+                }
+                onPress={() => newPrompt()}
               />
             </>
           )}
@@ -245,8 +311,42 @@ export default function PracticeScreen() {
             <Btn label="Practice Again" onPress={reset} primary />
           )}
         </View>
+        </View>
       </SafeAreaView>
     </ThemedView>
+  );
+}
+
+function ModeButton({
+  label,
+  selected,
+  disabled,
+  onPress,
+}: {
+  label: string;
+  selected: boolean;
+  disabled: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityState={{ selected, disabled }}
+      style={({ pressed }) => [
+        styles.modeButton,
+        selected ? styles.btnPrimary : styles.btnSecondary,
+        (pressed || (disabled && !selected)) && { opacity: 0.6 },
+      ]}
+    >
+      <ThemedText
+        type="smallBold"
+        style={selected ? { color: "#fff" } : undefined}
+      >
+        {label}
+      </ThemedText>
+    </Pressable>
   );
 }
 
@@ -285,11 +385,29 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: MaxContentWidth,
     alignItems: "center",
-    justifyContent: "center",
     paddingHorizontal: Spacing.four,
     paddingBottom: BottomTabInset + Spacing.three,
+  },
+  modeButtons: {
+    flexDirection: "row",
+    width: "100%",
+    gap: Spacing.two,
+    marginTop: Spacing.three,
+  },
+  modeButton: {
+    flex: 1,
+    paddingVertical: 14,
+    borderRadius: 14,
+    alignItems: "center",
+  },
+  center: {
+    flex: 1,
+    width: "100%",
+    alignItems: "center",
+    justifyContent: "center",
     gap: Spacing.three,
   },
+  question: { textAlign: "center" },
   word: { textAlign: "center", textTransform: "capitalize" },
   timer: {
     fontSize: 72,
