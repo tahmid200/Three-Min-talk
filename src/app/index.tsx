@@ -18,7 +18,11 @@ import { pickQuestion, type Question } from "@/lib/questions";
 import { saveRecording } from "@/lib/recordings";
 import { fetchRandomWord, pickOfflineWord, randomLocalWord } from "@/lib/words";
 
-const TOTAL_SEC = 180;
+const DEFAULT_SEC = 180;
+const MIN_SEC = 60;
+const MAX_SEC = 300;
+const STEP_SEC = 30;
+const DURATION_KEY = "duration:v1";
 const MODE_KEY = "wordMode:v1";
 const PRACTICE_MODE_KEY = "practiceMode:v1";
 const PROMPT_ZONE_HEIGHT = 190;
@@ -44,7 +48,8 @@ export default function PracticeScreen() {
   const [mode, setMode] = useState<PracticeMode>("word");
   const [question, setQuestion] = useState<Question | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
-  const [remaining, setRemaining] = useState(TOTAL_SEC);
+  const [durationSec, setDurationSec] = useState(DEFAULT_SEC);
+  const [remaining, setRemaining] = useState(DEFAULT_SEC);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const startedAt = useRef(0);
   const finishing = useRef(false);
@@ -57,7 +62,7 @@ export default function PracticeScreen() {
     setPhase("saving");
     try {
       const elapsed = Math.min(
-        TOTAL_SEC,
+        durationSec,
         Math.round((Date.now() - startedAt.current) / 1000),
       );
       await recorder.stop();
@@ -81,7 +86,7 @@ export default function PracticeScreen() {
     } finally {
       finishing.current = false;
     }
-  }, [recorder, prompt, mode]);
+  }, [recorder, prompt, mode, durationSec]);
 
   // Timestamp-based countdown so it doesn't drift.
   useEffect(() => {
@@ -89,13 +94,13 @@ export default function PracticeScreen() {
     const id = setInterval(() => {
       const left = Math.max(
         0,
-        TOTAL_SEC - Math.floor((Date.now() - startedAt.current) / 1000),
+        durationSec - Math.floor((Date.now() - startedAt.current) / 1000),
       );
       setRemaining(left);
       if (left === 0) finish();
     }, 250);
     return () => clearInterval(id);
-  }, [phase, finish]);
+  }, [phase, finish, durationSec]);
 
   const start = async () => {
     if (!prompt) return; // question still loading
@@ -115,7 +120,7 @@ export default function PracticeScreen() {
       await recorder.prepareToRecordAsync();
       recorder.record();
       startedAt.current = Date.now();
-      setRemaining(TOTAL_SEC);
+      setRemaining(durationSec);
       setPhase("recording");
     } catch (e) {
       Alert.alert(
@@ -187,8 +192,30 @@ export default function PracticeScreen() {
     newWord(value);
   };
 
+  // Restore the saved conversation length once on startup.
+  useEffect(() => {
+    AsyncStorage.getItem(DURATION_KEY)
+      .then((v) => {
+        const n = Number(v);
+        if (n >= MIN_SEC && n <= MAX_SEC && n % STEP_SEC === 0) {
+          setDurationSec(n);
+          setRemaining(n);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const changeDuration = (delta: number) => {
+    if (phase !== "idle") return;
+    const next = Math.min(MAX_SEC, Math.max(MIN_SEC, durationSec + delta));
+    if (next === durationSec) return;
+    setDurationSec(next);
+    setRemaining(next);
+    AsyncStorage.setItem(DURATION_KEY, String(next)).catch(() => {});
+  };
+
   const reset = () => {
-    setRemaining(TOTAL_SEC);
+    setRemaining(durationSec);
     setPhase("idle");
     newPrompt();
   };
@@ -291,7 +318,23 @@ export default function PracticeScreen() {
         )}
         </View>
 
-        <ThemedText style={styles.timer}>{fmt(remaining)}</ThemedText>
+        <View style={styles.timerRow}>
+          <StepButton
+            label="−"
+            accessibilityLabel="Decrease time by 30 seconds"
+            visible={phase === "idle"}
+            disabled={durationSec <= MIN_SEC}
+            onPress={() => changeDuration(-STEP_SEC)}
+          />
+          <ThemedText style={styles.timer}>{fmt(remaining)}</ThemedText>
+          <StepButton
+            label="+"
+            accessibilityLabel="Increase time by 30 seconds"
+            visible={phase === "idle"}
+            disabled={durationSec >= MAX_SEC}
+            onPress={() => changeDuration(STEP_SEC)}
+          />
+        </View>
         {recording && (
           <View style={styles.liveRow}>
             <View style={styles.dot} />
@@ -327,6 +370,39 @@ export default function PracticeScreen() {
         </View>
       </SafeAreaView>
     </ThemedView>
+  );
+}
+
+/** Round +/- button beside the timer. Hidden (but still taking space) outside idle, so the timer doesn't shift. */
+function StepButton({
+  label,
+  accessibilityLabel,
+  visible,
+  disabled,
+  onPress,
+}: {
+  label: string;
+  accessibilityLabel: string;
+  visible: boolean;
+  disabled: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={!visible || disabled}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityElementsHidden={!visible}
+      importantForAccessibility={visible ? "yes" : "no-hide-descendants"}
+      hitSlop={6}
+      style={({ pressed }) => [
+        styles.stepButton,
+        { opacity: !visible ? 0 : disabled ? 0.35 : pressed ? 0.6 : 1 },
+      ]}
+    >
+      <ThemedText style={styles.stepLabel}>{label}</ThemedText>
+    </Pressable>
   );
 }
 
@@ -443,8 +519,23 @@ const styles = StyleSheet.create({
     fontWeight: "300",
     fontVariant: ["tabular-nums"],
     lineHeight: 84,
+  },
+  timerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: Spacing.three,
     marginTop: Spacing.four,
   },
+  stepButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(128,128,128,0.18)",
+  },
+  stepLabel: { fontSize: 26, lineHeight: 30, fontWeight: "500" },
   modeRow: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
   sourceRow: { flexDirection: "row", alignItems: "center", gap: Spacing.two },
   sourceDot: { width: 8, height: 8, borderRadius: 4 },
